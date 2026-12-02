@@ -537,10 +537,15 @@ def extract_video_info(url: str, platform: str) -> dict:
             cobalt_res = youtube_cobalt_fallback(url)
             if cobalt_res.get('success'):
                 return cobalt_res
-            # YouTube 所有方案均失败，返回友好提示
+            # 根据原始报错区分人机风控与其他异常，返回准确清晰的本地排查提示
+            err_msg = strip_ansi(str(e))
+            if 'not a bot' in err_msg.lower() or 'sign in' in err_msg.lower():
+                friendly_msg = "YouTube 对当前网络/代理出口触发了人机验证，请在代理客户端切换节点后重试；其他平台（TikTok、Instagram、X、Facebook）不受影响。"
+            else:
+                friendly_msg = f"YouTube 视频解析失败：{err_msg}"
             return {
                 "success": False,
-                "error": "YouTube 视频在云端服务器上暂时无法下载（YouTube 限制了服务器 IP 的访问）。请使用本地桌面应用下载 YouTube 视频，其他平台（TikTok、Instagram、X 等）不受影响。"
+                "error": friendly_msg
             }
         
         # 针对其他平台的后备方案处理
