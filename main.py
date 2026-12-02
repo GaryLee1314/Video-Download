@@ -182,7 +182,8 @@ async def download_video(request: Request, url: str, ext: str = "mp4"):
     elif 'youtube' in url_lower or 'googlevideo' in url_lower:
         proxy_headers['Referer'] = 'https://www.youtube.com/'
     
-    client = httpx.AsyncClient(follow_redirects=True, headers=proxy_headers, timeout=60.0)
+    active_proxy = get_active_proxy()
+    client = httpx.AsyncClient(proxy=active_proxy, follow_redirects=True, headers=proxy_headers, timeout=60.0)
     
     upstream_request = client.build_request("GET", url)
     try:

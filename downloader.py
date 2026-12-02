@@ -3,6 +3,7 @@ import logging
 import requests
 import re
 import os
+import shutil
 import socket
 
 def strip_ansi(text: str) -> str:
@@ -385,6 +386,10 @@ def extract_video_info(url: str, platform: str) -> dict:
         'no_warnings': True,
         **get_cookie_opts(),  # 注入 cookies 配置（解决 YouTube 机器人检测）
     }
+
+    # 若系统已安装 Node.js，则启用 node 作为 yt-dlp 的 JS Challenge 运行时
+    if shutil.which('node'):
+        ydl_opts['js_runtimes'] = {'node': {}}
 
 
     # 针对 YouTube 进行网络保护，挂载本地 WARP SOCKS5 代理隧道避开云平台 IP 检测
