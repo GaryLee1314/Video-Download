@@ -366,10 +366,15 @@ def extract_video_info(url: str, platform: str) -> dict:
                 if attempt < 3:
                     time.sleep(3)
 
-    # Instagram 专用 100% 免登录零凭证嗅探方案：直接跳过 yt-dlp 的无效重试与登录墙死等
+    # Instagram 优先使用内置免登录嗅探引擎；若在无浏览器/受限容器环境失败，继续回退尝试 yt-dlp
+    ig_fallback_err = None
     if platform == 'instagram':
         logger.info("[Instagram] 采用原生免登录嗅探提取引擎，无需任何个人账号...")
-        return parse_instagram_node_fallback(url, platform)
+        ig_res = parse_instagram_node_fallback(url, platform)
+        if ig_res.get("success"):
+            return ig_res
+        ig_fallback_err = ig_res.get("error")
+        logger.warning(f"[Instagram] Node 提取通道失败，回退尝试 yt-dlp: {ig_fallback_err}")
 
 
 
@@ -558,6 +563,12 @@ def extract_video_info(url: str, platform: str) -> dict:
             return {
                 "success": False,
                 "error": friendly_msg
+            }
+
+        if platform == 'instagram' and ig_fallback_err:
+            return {
+                "success": False,
+                "error": ig_fallback_err
             }
 
         return {

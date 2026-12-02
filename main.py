@@ -183,7 +183,7 @@ async def download_video(request: Request, url: str, ext: str = "mp4"):
         proxy_headers['Referer'] = 'https://www.youtube.com/'
     
     active_proxy = get_active_proxy()
-    client = httpx.AsyncClient(proxy=active_proxy, follow_redirects=True, headers=proxy_headers, timeout=60.0)
+    client = httpx.AsyncClient(proxy=active_proxy, verify=False, follow_redirects=True, headers=proxy_headers, timeout=60.0)
     
     upstream_request = client.build_request("GET", url)
     try:
@@ -309,7 +309,7 @@ def download_merged_video(
             a_temp = os.path.join(temp_dir, "stream_a.m4a") if audio_url else None
             
             headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-            with httpx.Client(proxy=active_proxy, timeout=90.0) as client:
+            with httpx.Client(proxy=active_proxy, verify=False, timeout=90.0) as client:
                 # 下载视频流
                 resp_v = client.get(video_url, headers=headers)
                 resp_v.raise_for_status()
@@ -384,6 +384,7 @@ def download_merged_video(
             sys.executable,
             "-m", "yt_dlp",
             "--no-warnings",
+            "--no-check-certificate",
             "-f", format_id,
             "--merge-output-format", "mp4",
             "--ffmpeg-location", ffmpeg_exe,
