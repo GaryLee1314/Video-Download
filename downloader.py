@@ -481,6 +481,9 @@ def extract_video_info(url: str, platform: str) -> dict:
                     has_audio = True
                     needs_merge = True
                     format_id = f"{format_id}+{best_audio.get('format_id')}"
+                elif platform == 'tiktok':
+                    # TikTok 回退 yt-dlp 时，媒体直链绑定提取会话 Cookie，走本地合成接口确保稳定拉流
+                    needs_merge = True
                 
                 selected_formats.append({
                     "resolution": res,

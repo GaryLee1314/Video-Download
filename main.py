@@ -301,8 +301,8 @@ def download_merged_video(
     
     merged_success = False
 
-    # 方案一（最优解）：只要提供了视频 CDN 直链，直接拉取媒体流并用 ffmpeg 转码/合流
-    if video_url:
+    # 方案一（最优解）：只要提供了视频 CDN 直链且非 TikTok 会话受限流，直接拉取并合流
+    if video_url and 'tiktok.com' not in url.lower():
         try:
             logger.info("Directly merging/transcoding video via CDN stream URLs...")
             v_temp = os.path.join(temp_dir, "stream_v.mp4")
@@ -376,6 +376,8 @@ def download_merged_video(
             "--ffmpeg-location", ffmpeg_exe,
             "-o", out_path,
         ]
+        if shutil.which("node"):
+            cmd.extend(["--js-runtimes", "node"])
         
         if active_proxy:
             cmd.extend(["--proxy", active_proxy])
