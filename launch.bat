@@ -4,9 +4,9 @@ cd /d "%~dp0"
 :: 检查本地 8001 端口是否已经提供服务 (避免重复启动导致端口占用崩溃)
 netstat -ano | findstr :8001 >nul
 if %errorlevel% neq 0 (
-    echo Starting VideoSnap Engine...
+    echo Starting BM Video DownLoad Engine...
     :: 在后台拉起 FastAPI/uvicorn 底层服务
-    start /b uv run uvicorn main:app --host 127.0.0.1 --port 8001
+    start /b uv run python -m uvicorn main:app --host 127.0.0.1 --port 8001
     :: 等待 Python 引擎加载完毕
     timeout /t 2 /nobreak >nul
 )

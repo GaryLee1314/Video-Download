@@ -12,7 +12,7 @@
 
 - **Ready Out of the Box Locally**: No access code or daily download quota required—launch and download immediately.
 - **Desktop System Tray Experience**: Built-in `launcher.py` system tray manager and Edge standalone app window mode, with quick reopen and clean background shutdown on exit.
-- **Multi-Platform Extraction**: Combines `yt-dlp`, `gallery-dl`, `instaloader`, `curl-cffi`, `Playwright`, and the bundled `ig_node_module` (Node.js) extractor to cover YouTube, Instagram, X, TikTok, and Facebook links.
+- **Multi-Platform Extraction**: Combines `yt-dlp` and the bundled `ig_node_module` (Node.js + Puppeteer) extractor to cover YouTube, Instagram, X, TikTok, and Facebook links.
 - **Direct & Auto-Merged Downloads**: Supports direct media URLs as well as automatic local muxing of high-definition video/audio streams via `static-ffmpeg`, cleaning up temporary files automatically (up to 2 GB per file).
 - **Local Cookies Support**: Supports placing a Netscape-format `cookies.txt` in the project root for authenticated media extraction.
 
@@ -20,9 +20,9 @@
 
 ## Tech Stack
 
-- **Backend**: Python `>= 3.14`, FastAPI, Uvicorn
+- **Backend**: Python `>= 3.14`, FastAPI, Uvicorn, HTTPX, Requests
 - **Package & Environment Management**: `uv`
-- **Extraction & Media Processing**: `yt-dlp`, `gallery-dl`, `instaloader`, `curl-cffi`, `playwright`, `static-ffmpeg`, `ig_node_module` (Node.js)
+- **Extraction & Media Processing**: `yt-dlp`, `static-ffmpeg`, `ig_node_module` (Node.js / Puppeteer)
 - **Desktop Tray Integration**: `pystray`, `Pillow`
 - **Frontend**: Vanilla HTML / CSS / JavaScript + PWA
 

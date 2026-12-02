@@ -12,7 +12,7 @@
 
 - **本地开箱即用**：免密直接解析下载，无每日次数限制，打开即用。
 - **桌面级托盘体验**：内置 `launcher.py` 系统托盘启动器与 Edge 独立应用窗口模式，托盘常驻图标支持快速打开或一键退出清理后台服务。
-- **多平台解析支持**：集成 `yt-dlp`、`gallery-dl`、`instaloader`、`curl-cffi`、`Playwright` 与内置 `ig_node_module`（Node.js）提取模块，覆盖 YouTube、Instagram、X、TikTok、Facebook 主流视频链接。
+- **多平台解析支持**：集成 `yt-dlp` 与内置 `ig_node_module`（Node.js + Puppeteer）提取模块，覆盖 YouTube、Instagram、X、TikTok、Facebook 主流视频链接。
 - **直链下载与音画自动合并**：支持直链下载与多清晰度选择；针对高画质音视频分离流，内置 `static-ffmpeg` 在本地自动完成混流合并并清理临时文件（最高支持 2GB 单文件）。
 - **本地 Cookies 支持**：支持在项目根目录放置 Netscape 格式的 `cookies.txt`，方便解析需要登录态的内容。
 
@@ -20,9 +20,9 @@
 
 ## 技术栈
 
-- **后端服务**：Python `>= 3.14`、FastAPI、Uvicorn
+- **后端服务**：Python `>= 3.14`、FastAPI、Uvicorn、HTTPX、Requests
 - **包与环境管理**：`uv`
-- **视频解析与混流**：`yt-dlp`、`gallery-dl`、`instaloader`、`curl-cffi`、`playwright`、`static-ffmpeg`、`ig_node_module`（Node.js）
+- **视频解析与混流**：`yt-dlp`、`static-ffmpeg`、`ig_node_module`（Node.js / Puppeteer）
 - **桌面托盘集成**：`pystray`、`Pillow`
 - **前端界面**：原生 HTML / CSS / JavaScript + PWA
 
