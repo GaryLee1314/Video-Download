@@ -230,8 +230,8 @@ const ig = require('instagram-url-direct');
 // 通道 A：instagram-url-direct (GraphQL，极速通道)
 // ========================================================
 async function extractViaGraphQL(url) {
-    // 限制重试次数为0并加上 3.5 秒严格超时保护，失败立刻秒切到浏览器降级通道，彻底杜绝无谓重试卡顿
-    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('GraphQL 响应超时')), 800));
+    // 限制重试次数为 0 并加上 3.5 秒严格超时保护，失败后自动切换浏览器降级通道
+    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('GraphQL 响应超时')), 3500));
     const requestPromise = ig.instagramGetUrl(url, { retries: 0, delay: 0 });
     return await Promise.race([requestPromise, timeoutPromise]);
 }

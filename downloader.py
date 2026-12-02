@@ -5,6 +5,7 @@ import re
 import os
 import shutil
 import socket
+import time
 
 def strip_ansi(text: str) -> str:
     """清理 yt-dlp 等命令行工具输出中的 ANSI 颜色控制序列"""
@@ -91,113 +92,6 @@ def get_cookie_opts() -> dict:
     else:
         logger.info("[Cookies] cookies.txt 不存在，跳过 cookies 配置")
         return {}
-
-
-
-
-# cobalt.tools API 实例列表（主实例 + 备用实例）
-COBALT_API_INSTANCES = [
-    'https://api.cobalt.tools',
-]
-
-def youtube_cobalt_fallback(url: str) -> dict:
-    """
-    当 yt-dlp 对 YouTube 失败时，使用 cobalt.tools API 作为后备方案。
-    cobalt.tools 有自己的服务器基础设施，不受数据中心 IP 限制。
-    """
-    result = {
-        "success": False,
-        "title": "YouTube Video",
-        "thumbnail": "/static/icon-192.png",
-        "platform": "youtube",
-        "formats": []
-    }
-    
-    headers = {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-    }
-    
-    # 尝试多个画质，为用户提供选项
-    qualities = ['1080', '720', '480', '360']
-    
-    for api_base in COBALT_API_INSTANCES:
-        try:
-            for quality in qualities:
-                payload = {
-                    'url': url,
-                    'videoQuality': quality,
-                    'youtubeVideoCodec': 'h264',
-                    'downloadMode': 'auto',
-                    'filenameStyle': 'basic',
-                }
-                
-                resp = requests.post(
-                    f'{api_base}/',
-                    json=payload,
-                    headers=headers,
-                    timeout=15
-                )
-                
-                if resp.status_code != 200:
-                    logger.warning(f"[Cobalt] API 返回 {resp.status_code}: {resp.text[:200]}")
-                    break  # 换下一个实例
-                
-                data = resp.json()
-                status = data.get('status')
-                
-                if status in ('tunnel', 'redirect'):
-                    download_url = data.get('url', '')
-                    filename = data.get('filename', '')
-                    
-                    # 从第一个成功的响应中提取标题
-                    if filename and not result['formats']:
-                        # 清理文件名作为标题
-                        title = filename.rsplit('.', 1)[0] if '.' in filename else filename
-                        result['title'] = title
-                    
-                    result['formats'].append({
-                        "resolution": f"{quality}p",
-                        "url": download_url,
-                        "ext": "mp4",
-                        "has_audio": True,
-                        "has_video": True,
-                        "cobalt": True,  # 标记为 cobalt 来源
-                    })
-                    
-                elif status == 'picker':
-                    # 多个可选项（比如有音频和视频分离的情况）
-                    picker_items = data.get('picker', [])
-                    for item in picker_items:
-                        item_url = item.get('url', '')
-                        if item_url:
-                            result['formats'].append({
-                                "resolution": f"{quality}p",
-                                "url": item_url,
-                                "ext": "mp4",
-                                "has_audio": True,
-                                "has_video": True,
-                                "cobalt": True,
-                            })
-                    break  # picker 模式下不需要继续尝试其他画质
-                    
-                elif status == 'error':
-                    error_code = data.get('error', {}).get('code', 'unknown')
-                    logger.warning(f"[Cobalt] 错误: {error_code}")
-                    break  # 换下一个实例
-            
-            # 如果获取到了格式，直接返回
-            if result['formats']:
-                result['success'] = True
-                logger.info(f"[Cobalt] 成功获取 {len(result['formats'])} 个格式")
-                return result
-                
-        except Exception as e:
-            logger.error(f"[Cobalt] API 请求失败 ({api_base}): {e}")
-            continue  # 尝试下一个实例
-    
-    result['error'] = "Cobalt API 也无法获取该视频，YouTube 对此视频有严格限制"
-    return result
 
 
 def parse_instagram_node_fallback(url: str, platform: str) -> dict:
@@ -333,42 +227,56 @@ def parse_instagram_node_fallback(url: str, platform: str) -> dict:
 def extract_video_info(url: str, platform: str) -> dict:
 
     if platform == 'tiktok':
-        try:
-            api_url = 'https://www.tikwm.com/api/'
-            resp = requests.post(api_url, data={'url': url, 'hd': 1}, timeout=15)
-            data = resp.json()
-            if data.get('code') == 0:
-                vid_data = data.get('data', {})
-                result = {
-                    "success": True,
-                    "title": vid_data.get('title', f"{platform.capitalize()} Video"),
-                    "thumbnail": vid_data.get('cover', ''),
-                    "platform": platform,
-                    "formats": []
-                }
-                
-                play_url = vid_data.get('play')
-                hdplay_url = vid_data.get('hdplay')
-                
-                if hdplay_url:
-                    result['formats'].append({
-                        "resolution": "HD",
-                        "url": hdplay_url,
-                        "ext": "mp4",
-                        "has_audio": True
-                    })
-                if play_url:
-                    result['formats'].append({
-                        "resolution": "SD",
-                        "url": play_url,
-                        "ext": "mp4",
-                        "has_audio": True
-                    })
-                    
-                if result['formats']:
-                    return result
-        except Exception as e:
-            logger.error(f"Tikwm extraction failed for {platform}: {e}")
+        api_url = 'https://www.tikwm.com/api/'
+        tikwm_headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
+        }
+        # 采用 GET 请求，并在遇到 API 频率限制（code == -1）时短暂等待重试
+        for attempt in range(3):
+            try:
+                resp = requests.get(api_url, params={'url': url, 'hd': 1}, headers=tikwm_headers, timeout=15)
+                if resp.status_code != 200 or not resp.text.strip():
+                    logger.warning(f"Tikwm 返回异常状态 {resp.status_code}，降级走 yt-dlp 提取")
+                    break
+                data = resp.json()
+                if data.get('code') == -1 and attempt < 2:
+                    time.sleep(3)
+                    continue
+                if data.get('code') == 0:
+                    vid_data = data.get('data', {})
+                    result = {
+                        "success": True,
+                        "title": vid_data.get('title', f"{platform.capitalize()} Video"),
+                        "thumbnail": vid_data.get('cover', ''),
+                        "platform": platform,
+                        "formats": []
+                    }
+
+                    play_url = vid_data.get('play')
+                    hdplay_url = vid_data.get('hdplay')
+
+                    if hdplay_url:
+                        result['formats'].append({
+                            "resolution": "HD",
+                            "url": hdplay_url,
+                            "ext": "mp4",
+                            "has_audio": True
+                        })
+                    if play_url:
+                        result['formats'].append({
+                            "resolution": "SD",
+                            "url": play_url,
+                            "ext": "mp4",
+                            "has_audio": True
+                        })
+
+                    if result['formats']:
+                        return result
+                break
+            except Exception as e:
+                logger.warning(f"Tikwm 第 {attempt + 1} 次解析失败: {e}")
+                if attempt < 2:
+                    time.sleep(2)
 
     # Instagram 专用 100% 免登录零凭证嗅探方案：直接跳过 yt-dlp 的无效重试与登录墙死等
     if platform == 'instagram':
@@ -405,147 +313,146 @@ def extract_video_info(url: str, platform: str) -> dict:
 
 
     try:
-        # 尝试标准 yt-dlp 解析
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        # 尝试标准 yt-dlp 解析；针对 YouTube 偶发拦截支持等待 5 秒后自动重试一次
+        max_attempts = 2 if platform == 'youtube' else 1
+        info_dict = None
+        last_err = None
+        for attempt in range(max_attempts):
             try:
-                info_dict = ydl.extract_info(url, download=False)
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info_dict = ydl.extract_info(url, download=False)
+                break
             except Exception as extract_err:
-                 raise extract_err
+                last_err = extract_err
+                if attempt + 1 < max_attempts:
+                    logger.warning(f"[{platform}] 第 {attempt + 1} 次解析受阻，等待 5 秒后自动重试...")
+                    time.sleep(5)
+        if info_dict is None and last_err is not None:
+            raise last_err
 
-            # 提取缩略图的深度容错
-            raw_thumb = info_dict.get('thumbnail')
-            if not raw_thumb and info_dict.get('thumbnails'):
-                # 取第一个或最后一个有效图片
-                raw_thumb = info_dict['thumbnails'][0].get('url')
-            
-            # 如果彻底没有获取到图片（比如 Instagram 无 Cookie 状态），给予一个默认占位符防止黑屏
-            final_thumb = raw_thumb if raw_thumb else ''
-            
-            # 调试日志：追踪缩略图提取情况
+        # 提取缩略图的深度容错
+        raw_thumb = info_dict.get('thumbnail')
+        if not raw_thumb and info_dict.get('thumbnails'):
+            # 取第一个或最后一个有效图片
+            raw_thumb = info_dict['thumbnails'][0].get('url')
+        
+        final_thumb = raw_thumb if raw_thumb else ''
 
-            result = {
-                "success": True,
-                "title": info_dict.get('title', 'Unknown Title'),
-                "thumbnail": final_thumb,
-                "duration": info_dict.get('duration', 0),
-                "platform": platform,
-                "formats": []
-            }
+        result = {
+            "success": True,
+            "title": info_dict.get('title', 'Unknown Title'),
+            "thumbnail": final_thumb,
+            "duration": info_dict.get('duration', 0),
+            "platform": platform,
+            "formats": []
+        }
+        
+        formats = info_dict.get('formats', [])
+        selected_formats = []
+        
+        # 先找最好的纯音频
+        audio_formats = [f for f in formats if f.get('vcodec') == 'none' and f.get('acodec') != 'none']
+        best_audio = None
+        if audio_formats:
+            best_audio = sorted(audio_formats, key=lambda x: x.get('abr') or 0, reverse=True)[0]
+            selected_formats.append({
+                "resolution": "Audio Only",
+                "height": -1,  # 设置为负数保证排序在底部
+                "url": best_audio.get('url'),
+                "ext": best_audio.get('ext', 'm4a'),
+                "has_audio": True,
+                "has_video": False,
+                "needs_merge": False,
+                "format_id": best_audio.get('format_id')
+            })
+        
+        for f in formats:
+            if f.get('protocol') in ['m3u8_native', 'm3u8']:
+                continue  # 跳过不稳定的 m3u8，yt-dlp 会有更好的 format 代替
             
-            formats = info_dict.get('formats', [])
-            selected_formats = []
+            vcodec = f.get('vcodec')
+            acodec = f.get('acodec')
+            height = f.get('height')
             
-            # 先找最好的纯音频
-            audio_formats = [f for f in formats if f.get('vcodec') == 'none' and f.get('acodec') != 'none']
-            best_audio = None
-            if audio_formats:
-                best_audio = sorted(audio_formats, key=lambda x: x.get('abr') or 0, reverse=True)[0]
-                selected_formats.append({
-                    "resolution": "Audio Only",
-                    "height": -1, # 设置为负数保证排序在底部
-                    "url": best_audio.get('url'),
-                    "ext": best_audio.get('ext', 'm4a'),
-                    "has_audio": True,
-                    "has_video": False,
-                    "needs_merge": False,
-                    "format_id": best_audio.get('format_id')
-                })
+            # 跳过纯音频流（已经在开头处理过了）
+            if vcodec == 'none':
+                continue
+                
+            # 过滤掉低于 360p 的画质
+            if height is None or height < 360:
+                continue
             
-            for f in formats:
-                if f.get('protocol') in ['m3u8_native', 'm3u8']:
-                    continue  # 跳过不稳定的 m3u8，yt-dlp 会有更好的 format 代替
-                
-                vcodec = f.get('vcodec')
-                acodec = f.get('acodec')
-                height = f.get('height')
-                
-                # 跳过纯音频流 (已经在开头处理过了)
-                if vcodec == 'none':
-                    continue
-                    
-                # 过滤掉低于 360p 的画质
-                if height is None or height < 360:
-                    continue
-                
-                res = f"{height}p"
-                video_url = f.get('url')
-                ext = f.get('ext', 'mp4')
-                format_id = f.get('format_id')
-                
-                # 严格判断是否真实包含音频轨道（排除 None、空字符及 'none'）
-                has_audio = bool(acodec and str(acodec).strip().lower() != 'none')
-                needs_merge = False
-                
-                # 如果只有画面没有声音，且我们存在最佳音频流，则标记为需要服务端合并
-                if not has_audio and best_audio:
-                    has_audio = True
-                    needs_merge = True
-                    format_id = f"{format_id}+{best_audio.get('format_id')}"
-                elif platform == 'tiktok':
-                    # TikTok 回退 yt-dlp 时，媒体直链绑定提取会话 Cookie，走本地合成接口确保稳定拉流
-                    needs_merge = True
-                
-                selected_formats.append({
-                    "resolution": res,
-                    "height": height,
-                    "url": video_url,
-                    "audio_url": best_audio.get('url') if needs_merge and best_audio else None,
-                    "ext": 'mp4' if needs_merge else ext, # 合成后固定输出 mp4
-                    "has_audio": has_audio,
-                    "needs_merge": needs_merge,
-                    "format_id": format_id
-                })
+            res = f"{height}p"
+            video_url = f.get('url')
+            ext = f.get('ext', 'mp4')
+            format_id = f.get('format_id')
+            
+            # 严格判断是否真实包含音频轨道（排除 None、空字符及 'none'）
+            has_audio = bool(acodec and str(acodec).strip().lower() != 'none')
+            needs_merge = False
+            
+            # 如果只有画面没有声音，且存在最佳音频流，则标记为需要本地合并
+            if not has_audio and best_audio:
+                has_audio = True
+                needs_merge = True
+                format_id = f"{format_id}+{best_audio.get('format_id')}"
+            elif platform == 'tiktok':
+                # TikTok 回退 yt-dlp 时，媒体直链绑定提取会话 Cookie，走本地合成接口确保稳定拉流
+                needs_merge = True
+            
+            selected_formats.append({
+                "resolution": res,
+                "height": height,
+                "url": video_url,
+                "audio_url": best_audio.get('url') if needs_merge and best_audio else None,
+                "ext": 'mp4' if needs_merge else ext,
+                "has_audio": has_audio,
+                "needs_merge": needs_merge,
+                "format_id": format_id
+            })
 
-            selected_formats.sort(key=lambda x: x['height'], reverse=True)
-            
-            unique_resolutions = {}
-            for sf in selected_formats:
-                if sf['resolution'] == "Audio Only":
-                    unique_resolutions["Audio Only"] = sf
-                    continue
-                    
-                # 去重健：使用分辨率和是否有声音共同作为 Key，以此保障 1080p有声 和 1080p无声 能共存
-                key = f"{sf['resolution']}_{sf['has_audio']}"
-                if key not in unique_resolutions:
-                    unique_resolutions[key] = sf
-                    
-            final_formats = []
-            for key, fmt in unique_resolutions.items():
-                if 'height' in fmt:
-                    fmt.pop('height', None)
+        selected_formats.sort(key=lambda x: x['height'], reverse=True)
+        
+        unique_resolutions = {}
+        for sf in selected_formats:
+            if sf['resolution'] == "Audio Only":
+                unique_resolutions["Audio Only"] = sf
+                continue
                 
-                # 如果没有设定 has_video，默认它且代表有视频
-                if 'has_video' not in fmt:
-                    fmt['has_video'] = True
-                    
-                final_formats.append(fmt)
+            # 使用分辨率和是否有声音共同作为 Key，保障有声与无声版本共存
+            key = f"{sf['resolution']}_{sf['has_audio']}"
+            if key not in unique_resolutions:
+                unique_resolutions[key] = sf
                 
-            result['formats'] = final_formats
+        final_formats = []
+        for key, fmt in unique_resolutions.items():
+            if 'height' in fmt:
+                fmt.pop('height', None)
             
-            if not result['formats'] and info_dict.get('url'):
-                 result['formats'].append({
-                     "resolution": "Best",
-                     "url": info_dict.get('url'),
-                     "ext": info_dict.get('ext', 'mp4'),
-                     "has_audio": True
-                 })
+            if 'has_video' not in fmt:
+                fmt['has_video'] = True
+                
+            final_formats.append(fmt)
+            
+        result['formats'] = final_formats
+        
+        if not result['formats'] and info_dict.get('url'):
+            result['formats'].append({
+                "resolution": "Best",
+                "url": info_dict.get('url'),
+                "ext": info_dict.get('ext', 'mp4'),
+                "has_audio": True
+            })
 
-            # 如果没有提到有视频的解析，认为是失败了
-            if not result['formats']:
-                raise RuntimeError("No downloadable video formats found.")
-            
-            return result
+        if not result['formats']:
+            raise RuntimeError("No downloadable video formats found.")
+        
+        return result
 
     except Exception as e:
         logger.error(f"Error extracting video info via yt-dlp for {url}: {e}")
-        
-        # YouTube 专用后备方案：使用 cobalt.tools API
+
         if platform == 'youtube':
-            logger.info(f"[YouTube] yt-dlp 失败，尝试 cobalt.tools API 后备方案...")
-            cobalt_res = youtube_cobalt_fallback(url)
-            if cobalt_res.get('success'):
-                return cobalt_res
-            # 根据原始报错区分人机风控与其他异常，返回准确清晰的本地排查提示
             err_msg = strip_ansi(str(e))
             if 'not a bot' in err_msg.lower() or 'sign in' in err_msg.lower():
                 friendly_msg = "YouTube 对当前网络/代理出口触发了人机验证，请在代理客户端切换节点后重试；其他平台（TikTok、Instagram、X、Facebook）不受影响。"
@@ -555,12 +462,7 @@ def extract_video_info(url: str, platform: str) -> dict:
                 "success": False,
                 "error": friendly_msg
             }
-        
-        # 针对其他平台的后备方案处理
-        fallback_res = parse_douyin_fb_fallback(url, platform) if 'parse_douyin_fb_fallback' in globals() else {'success': False}
-        if fallback_res.get('success'):
-             return fallback_res
-             
+
         return {
             "success": False,
             "error": strip_ansi(str(e))

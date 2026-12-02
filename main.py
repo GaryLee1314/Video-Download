@@ -301,10 +301,10 @@ def download_merged_video(
     
     merged_success = False
 
-    # 方案一（最优解）：只要提供了视频 CDN 直链且非 TikTok 会话受限流，直接拉取并合流
-    if video_url and 'tiktok.com' not in url.lower():
+    # 方案一：仅针对 Instagram（由 Node 无头嗅探出的分离 DASH 直链流）走直链合流，优先无损拷贝封装
+    if video_url and 'instagram.com' in url.lower():
         try:
-            logger.info("Directly merging/transcoding video via CDN stream URLs...")
+            logger.info("Directly merging Instagram media streams via CDN URLs...")
             v_temp = os.path.join(temp_dir, "stream_v.mp4")
             a_temp = os.path.join(temp_dir, "stream_a.m4a") if audio_url else None
             
@@ -322,40 +322,52 @@ def download_merged_video(
                     resp_a.raise_for_status()
                     with open(a_temp, 'wb') as f:
                         f.write(resp_a.content)
-                    
-            # 根据用户选择的具体清晰度档位配置缩放滤镜与 H.264 万能兼容编码
-            scale_filter = None
-            if "1080p" in format_id:
-                scale_filter = "scale=-2:1080"
-            elif "720p" in format_id:
-                scale_filter = "scale=-2:720"
-            elif "480p" in format_id:
-                scale_filter = "scale=-2:480"
-            else:
-                scale_filter = "scale='trunc(iw/2)*2:trunc(ih/2)*2'"
 
-            merge_cmd = [ffmpeg_exe, "-y", "-i", v_temp]
-            if a_temp:
-                merge_cmd.extend(["-i", a_temp])
+            # 优先使用 -c copy 极速无损合流（仅在 720p/480p 降分辨率缩放时才重编码）
+            needs_scale = ("720p" in format_id) or ("480p" in format_id)
+            if not needs_scale:
+                copy_cmd = [ffmpeg_exe, "-y", "-i", v_temp]
+                if a_temp:
+                    copy_cmd.extend(["-i", a_temp])
+                copy_cmd.extend(["-c", "copy", "-movflags", "+faststart", out_path])
+                p_copy = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=60)
+                if p_copy.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                    merged_success = True
 
-            merge_cmd.extend([
-                "-vf", scale_filter,
-                "-c:v", "libx264",
-                "-pix_fmt", "yuv420p",
-                "-preset", "veryfast",
-                "-crf", "22",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-                out_path
-            ])
-            p = subprocess.run(merge_cmd, capture_output=True, text=True, timeout=60)
-            if p.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-                merged_success = True
+            if not merged_success:
+                if "1080p" in format_id:
+                    scale_filter = "scale=-2:1080"
+                elif "720p" in format_id:
+                    scale_filter = "scale=-2:720"
+                elif "480p" in format_id:
+                    scale_filter = "scale=-2:480"
+                else:
+                    scale_filter = "scale='trunc(iw/2)*2:trunc(ih/2)*2'"
+
+                merge_cmd = [ffmpeg_exe, "-y", "-i", v_temp]
+                if a_temp:
+                    merge_cmd.extend(["-i", a_temp])
+
+                merge_cmd.extend([
+                    "-vf", scale_filter,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-preset", "veryfast",
+                    "-crf", "22",
+                    "-c:a", "aac",
+                    "-b:a", "192k",
+                    "-movflags", "+faststart",
+                    out_path
+                ])
+                p = subprocess.run(merge_cmd, capture_output=True, text=True, timeout=60)
+                if p.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                    merged_success = True
+                else:
+                    logger.warning("Direct ffmpeg merge failed: %s", p.stderr)
+
+            if merged_success:
                 if os.path.exists(v_temp): os.remove(v_temp)
                 if a_temp and os.path.exists(a_temp): os.remove(a_temp)
-            else:
-                logger.warning("Direct ffmpeg merge failed: %s", p.stderr)
         except Exception as e:
             logger.warning("Direct stream merge error: %s", e)
 
@@ -365,12 +377,13 @@ def download_merged_video(
         merge_semaphore.release()
         raise HTTPException(status_code=400, detail="Instagram 视频流处理失败。请重新在上方点击 Search 刷新解析后下载。")
 
-    # 方案二（回退解）：若直链未提供或合并失败，使用 yt-dlp 解析并合成
+    # 方案二：YouTube / X / Facebook / TikTok 直接使用 yt-dlp 原生下载并无损混流，失败等待 5 秒重试一次
     if not merged_success:
         cookies_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cookies.txt')
         cmd = [
             sys.executable,
             "-m", "yt_dlp",
+            "--no-warnings",
             "-f", format_id,
             "--merge-output-format", "mp4",
             "--ffmpeg-location", ffmpeg_exe,
@@ -389,18 +402,27 @@ def download_merged_video(
             cmd.extend(["--cookies", cookies_file])
         cmd.append(url)
         
-        try:
-            process = subprocess.run(cmd, capture_output=True, text=True, timeout=MERGE_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            merge_semaphore.release()
-            raise HTTPException(status_code=504, detail="Merge timed out after 3 minutes.")
+        process = None
+        for attempt in range(2):
+            try:
+                process = subprocess.run(cmd, capture_output=True, text=True, timeout=MERGE_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                merge_semaphore.release()
+                raise HTTPException(status_code=504, detail="Merge timed out after 3 minutes.")
+
+            if process.returncode == 0:
+                break
+            if attempt == 0:
+                logger.warning("yt-dlp 第 1 次合并下载失败，等待 5 秒后自动重试...")
+                time.sleep(5)
         
-        if process.returncode != 0:
-            logger.warning("Merge failed for url=%s format_id=%s stderr=%s", url, format_id, strip_ansi(process.stderr)[-2000:])
+        if not process or process.returncode != 0:
+            stderr_tail = strip_ansi(process.stderr)[-2000:] if process else "Unknown error"
+            logger.warning("Merge failed for url=%s format_id=%s stderr=%s", url, format_id, stderr_tail)
             shutil.rmtree(temp_dir, ignore_errors=True)
             merge_semaphore.release()
-            raise HTTPException(status_code=500, detail=f"Merge failed on server: {process.stderr}")
+            raise HTTPException(status_code=500, detail=f"Merge failed on server: {stderr_tail}")
         
     # 如果找不到预期的输出文件
     if not os.path.exists(out_path):
