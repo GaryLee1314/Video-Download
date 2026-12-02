@@ -1,5 +1,7 @@
 # BM Video Download
 
+**简体中文** | [English](./README.en.md)
+
 > 支持 **YouTube、Instagram、X (Twitter)、TikTok、Facebook** 的多平台无水印视频本地提取与下载工具（原名 VideoSnap）。
 
 ![BM Video Download 界面预览](./assets/preview.jpg)
