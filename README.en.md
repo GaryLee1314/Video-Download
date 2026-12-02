@@ -81,9 +81,9 @@ http://127.0.0.1:8001
 
 ## Optional Local Configuration
 
-### Using Cookies
+### Using Cookies (Optional)
 
-If certain links require an authenticated session, export a Netscape-format `cookies.txt` via a browser extension and place it in the project root (ignored by `.gitignore`, read locally only).
+**No Cookies Required by Default**: Public videos across all five supported platforms (YouTube, Instagram, X, TikTok, and Facebook) can be extracted and downloaded without cookies. A Netscape-format `cookies.txt` in the project root is only needed when a target video requires authentication (private, friends-only, or age-restricted content) or when YouTube triggers a bot verification challenge on your current network exit IP (this file is ignored by `.gitignore` and read locally only).
 
 ### Environment Variables
 

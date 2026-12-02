@@ -81,9 +81,9 @@ http://127.0.0.1:8001
 
 ## 本地可选配置
 
-### 使用 Cookies
+### 使用 Cookies（可选）
 
-若部分平台内容需要登录态才能解析，可使用浏览器插件导出 Netscape 格式的 `cookies.txt` 并放置于项目根目录（该文件已被 `.gitignore` 忽略，仅在本地读取）。
+**默认无需 Cookies**：YouTube、Instagram、X、TikTok、Facebook 五大平台的公开视频均支持免 Cookie 直接解析与下载。仅在目标视频本身需要登录（私密、仅好友、年龄限制）或 YouTube 对当前网络出口触发机器人检测时，才需使用浏览器插件导出 Netscape 格式的 `cookies.txt` 并放置于项目根目录（该文件已被 `.gitignore` 忽略，仅在本地读取）。
 
 ### 环境变量
 
