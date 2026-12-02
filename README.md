@@ -98,6 +98,58 @@ http://127.0.0.1:8001
 
 ---
 
+## 给 AI Agent 的使用声明与接入指南
+
+本项目可作为本地媒体工具链直接供各类 **AI Agent**（如 **Claude Code、OpenAI Codex、Manus、Muse、Cursor、OpenClaw** 等）调用，以实现多平台无水印视频的自动化解析与本地下载。
+
+### 推荐调用流程
+
+#### 1. 通过本地 HTTP API 调用（通用推荐）
+
+Agent 在本地拉起服务（`uv run uvicorn main:app --host 127.0.0.1 --port 8001`）后，按以下两步即可完成下载：
+
+1. **提取视频元信息与格式列表**
+
+   ```http
+   POST http://127.0.0.1:8001/api/extract
+   Content-Type: application/json
+
+   {
+     "url": "https://www.youtube.com/watch?v=..."
+   }
+   ```
+
+   返回 JSON 中的 `formats` 数组包含各清晰度的 `url`、`ext`、`format_id`、`needs_merge` 以及可选的 `audio_url`。
+
+2. **下载视频到本地文件**
+
+   - 当 `needs_merge` 为 `false` 时（直链下载）：
+
+     ```bash
+     curl -L "http://127.0.0.1:8001/api/download?url=<URL编码后的fmt.url>&ext=mp4" -o output.mp4
+     ```
+
+   - 当 `needs_merge` 为 `true` 时（自动本地混流合并）：
+
+     ```bash
+     curl -L "http://127.0.0.1:8001/api/download_merged?url=<原链接>&format_id=<fmt.format_id>&video_url=<fmt.url>&audio_url=<fmt.audio_url>" -o output.mp4
+     ```
+
+#### 2. 直接在 Python 中复用提取模块
+
+Agent 也可在项目目录下通过 `uv run python` 直接调用核心解析函数：
+
+```python
+from downloader import extract_video_info
+
+# platform 可选值: "youtube" | "instagram" | "facebook" | "tiktok" | "twitter"
+info = extract_video_info("https://x.com/...", "twitter")
+```
+
+> **提示**：你也可以直接向 AI Agent 下达自然语言指令，例如：*“基于本地 `Video-Download` 项目启动服务或调用其 API，帮我把这条视频链接无水印下载到当前目录。”*
+
+---
+
 ## 免责声明
 
 本项目仅供个人学习、技术研究与本地测试使用。请严格遵守各内容平台的服务条款及所在地法律法规，勿用于任何侵犯版权或未授权分发用途。

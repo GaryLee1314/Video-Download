@@ -98,6 +98,58 @@ Adjust runtime behavior via environment variables before launching without modif
 
 ---
 
+## For AI Agents (Usage & Integration)
+
+This repository is designed to serve as a local media utility for **AI Agents** (such as **Claude Code, OpenAI Codex, Manus, Muse, Cursor, OpenClaw**, etc.), enabling automated watermark-free video extraction and downloading across supported platforms.
+
+### Recommended Integration Workflow
+
+#### 1. Call via Local HTTP API (Recommended)
+
+After starting the local server (`uv run uvicorn main:app --host 127.0.0.1 --port 8001`), an agent can complete a download in two steps:
+
+1. **Extract video metadata & available formats**
+
+   ```http
+   POST http://127.0.0.1:8001/api/extract
+   Content-Type: application/json
+
+   {
+     "url": "https://www.youtube.com/watch?v=..."
+   }
+   ```
+
+   The returned `formats` array includes `url`, `ext`, `format_id`, `needs_merge`, and optional `audio_url` for each quality option.
+
+2. **Download the video file locally**
+
+   - If `needs_merge` is `false` (direct stream):
+
+     ```bash
+     curl -L "http://127.0.0.1:8001/api/download?url=<url_encoded_fmt_url>&ext=mp4" -o output.mp4
+     ```
+
+   - If `needs_merge` is `true` (local FFmpeg muxing):
+
+     ```bash
+     curl -L "http://127.0.0.1:8001/api/download_merged?url=<orig_url>&format_id=<fmt.format_id>&video_url=<fmt.url>&audio_url=<fmt.audio_url>" -o output.mp4
+     ```
+
+#### 2. Import the Python Extractor Directly
+
+Agents can also invoke the core extractor directly via `uv run python`:
+
+```python
+from downloader import extract_video_info
+
+# platform options: "youtube" | "instagram" | "facebook" | "tiktok" | "twitter"
+info = extract_video_info("https://x.com/...", "twitter")
+```
+
+> **Tip**: You can instruct an AI Agent directly in natural language, e.g., *"Use the local `Video-Download` project to start its service or call its API, and download this video URL without watermark to my desktop."*
+
+---
+
 ## Disclaimer
 
 This project is intended solely for personal learning, technical research, and local testing. Please comply with the terms of service of target platforms and applicable local laws, and do not use it for copyright infringement or unauthorized redistribution.
