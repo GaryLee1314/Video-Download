@@ -94,6 +94,8 @@ http://127.0.0.1:8001
 | `MAX_DOWNLOAD_BYTES` | `2147483648` | 单次允许下载的最大文件体积（字节，默认 2 GB） |
 | `MERGE_CONCURRENCY` | `4` | 本地音视频合并最大并发任务数 |
 | `MERGE_TIMEOUT_SECONDS` | `300` | 单次本地合并任务超时时间（秒） |
+| `COBALT_API_URL` | 未设置（跳过） | 可选的自建 Cobalt 实例地址（支持逗号分隔多个）；未配置则跳过该兜底 |
+| `COBALT_API_KEY` | 未设置 | 可选的自建 Cobalt 鉴权密钥（随 `Authorization: Api-Key` 发送） |
 | `LOG_LEVEL` | `WARNING` | 日志输出级别 |
 
 ---

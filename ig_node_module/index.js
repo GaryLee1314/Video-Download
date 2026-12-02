@@ -3,6 +3,7 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const https = require('https');
 const child_process = require('child_process');
 
 let SocksProxyAgent = null;
@@ -127,9 +128,10 @@ async function resolveActiveProxy() {
         candidateList.push(regProxy);
     }
 
-    // 3. 本地常见客户端端口轮询
+    // 3. 本地常见客户端端口及中继端口轮询
     candidateList.push(
         'http://127.0.0.1:3067',
+        'http://127.0.0.1:18080',
         'http://127.0.0.1:7890',
         'http://127.0.0.1:7897',
         'socks5://127.0.0.1:10808',
@@ -177,18 +179,19 @@ axios.request = async function (config) {
 
     if (activeProxyInfo) {
         if (activeProxyInfo.protocol.startsWith('socks') && SocksProxyAgent) {
-            const agent = new SocksProxyAgent(activeProxyInfo.rawUrl);
+            const agent = new SocksProxyAgent(activeProxyInfo.rawUrl, { rejectUnauthorized: false });
             config.httpAgent = agent;
             config.httpsAgent = agent;
             config.proxy = false;
         } else if (activeProxyInfo.protocol.startsWith('http') && HttpsProxyAgent) {
-            const agent = new HttpsProxyAgent(activeProxyInfo.rawUrl);
+            const agent = new HttpsProxyAgent(activeProxyInfo.rawUrl, { rejectUnauthorized: false });
             config.httpAgent = agent;
             config.httpsAgent = agent;
             config.proxy = false;
         }
     } else {
-        // 直连模式，取消任何外部代理干扰
+        // 直连模式，取消任何外部代理干扰并忽略自签证书异常
+        config.httpsAgent = new https.Agent({ rejectUnauthorized: false });
         config.proxy = false;
     }
 
@@ -230,8 +233,8 @@ const ig = require('instagram-url-direct');
 // 通道 A：instagram-url-direct (GraphQL，极速通道)
 // ========================================================
 async function extractViaGraphQL(url) {
-    // 限制重试次数为 0 并加上 3.5 秒严格超时保护，失败后自动切换浏览器降级通道
-    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('GraphQL 响应超时')), 3500));
+    // 25 秒超时保护，兼容中继或跨境慢链路；失败后无缝切换到无头浏览器降级通道
+    const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('GraphQL 响应超时')), 25000));
     const requestPromise = ig.instagramGetUrl(url, { retries: 0, delay: 0 });
     return await Promise.race([requestPromise, timeoutPromise]);
 }
@@ -268,7 +271,13 @@ async function extractViaPuppeteer(url) {
     }
 
     const puppeteer = require('puppeteer');
-    const launchArgs = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage'];
+    const launchArgs = [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-gpu',
+        '--disable-dev-shm-usage',
+        '--ignore-certificate-errors',
+    ];
 
     // 智能挂载代理到 Chromium
     if (activeProxyInfo) {
@@ -285,6 +294,7 @@ async function extractViaPuppeteer(url) {
     const browser = await puppeteer.launch({
         headless: 'new',
         executablePath: chromePath,
+        ignoreHTTPSErrors: true,
         args: launchArgs
     });
 

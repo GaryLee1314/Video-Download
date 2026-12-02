@@ -377,10 +377,10 @@ def download_merged_video(
         merge_semaphore.release()
         raise HTTPException(status_code=400, detail="Instagram 视频流处理失败。请重新在上方点击 Search 刷新解析后下载。")
 
-    # 方案二：YouTube / X / Facebook / TikTok 直接使用 yt-dlp 原生下载并无损混流，失败等待 5 秒重试一次
+    # 方案二：YouTube / X / Facebook / TikTok 直接使用 yt-dlp 原生下载并无损混流
     if not merged_success:
         cookies_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cookies.txt')
-        cmd = [
+        base_cmd = [
             sys.executable,
             "-m", "yt_dlp",
             "--no-warnings",
@@ -390,22 +390,27 @@ def download_merged_video(
             "-o", out_path,
         ]
         if shutil.which("node"):
-            cmd.extend(["--js-runtimes", "node"])
+            base_cmd.extend(["--js-runtimes", "node"])
         
+        is_yt = ('youtube.com' in url.lower() or 'youtu.be' in url.lower())
         if active_proxy:
-            cmd.extend(["--proxy", active_proxy])
-        elif 'youtube.com' in url.lower() or 'youtu.be' in url.lower():
-            if is_local_port_open(40000):
-                cmd.extend(["--proxy", "socks5://127.0.0.1:40000"])
+            base_cmd.extend(["--proxy", active_proxy])
+        elif is_yt and is_local_port_open(40000):
+            base_cmd.extend(["--proxy", "socks5://127.0.0.1:40000"])
             
         if os.path.exists(cookies_file):
-            cmd.extend(["--cookies", cookies_file])
-        cmd.append(url)
-        
+            base_cmd.extend(["--cookies", cookies_file])
+
+        # YouTube 下载同样支持 default -> android -> ios 客户端轮换重试
+        client_rotation = [None, "android", "ios"] if is_yt else [None, None]
         process = None
-        for attempt in range(2):
+        for idx, pclient in enumerate(client_rotation):
+            attempt_cmd = list(base_cmd)
+            if pclient:
+                attempt_cmd.extend(["--extractor-args", f"youtube:player_client={pclient}"])
+            attempt_cmd.append(url)
             try:
-                process = subprocess.run(cmd, capture_output=True, text=True, timeout=MERGE_TIMEOUT_SECONDS)
+                process = subprocess.run(attempt_cmd, capture_output=True, text=True, timeout=MERGE_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 merge_semaphore.release()
@@ -413,9 +418,9 @@ def download_merged_video(
 
             if process.returncode == 0:
                 break
-            if attempt == 0:
-                logger.warning("yt-dlp 第 1 次合并下载失败，等待 5 秒后自动重试...")
-                time.sleep(5)
+            if idx + 1 < len(client_rotation):
+                logger.warning("yt-dlp 第 %d 次合并下载失败，等待 2 秒后切换客户端重试...", idx + 1)
+                time.sleep(2)
         
         if not process or process.returncode != 0:
             stderr_tail = strip_ansi(process.stderr)[-2000:] if process else "Unknown error"

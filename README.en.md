@@ -94,6 +94,8 @@ Adjust runtime behavior via environment variables before launching without modif
 | `MAX_DOWNLOAD_BYTES` | `2147483648` | Maximum allowed file size per download in bytes (default: 2 GB) |
 | `MERGE_CONCURRENCY` | `4` | Maximum concurrent local video/audio merge tasks |
 | `MERGE_TIMEOUT_SECONDS` | `300` | Timeout in seconds for each local merge task |
+| `COBALT_API_URL` | Unset (skipped) | Optional self-hosted Cobalt instance URL(s) (comma-separated); skipped if unset |
+| `COBALT_API_KEY` | Unset | Optional API key for self-hosted Cobalt (`Authorization: Api-Key`) |
 | `LOG_LEVEL` | `WARNING` | Application logging level |
 
 ---

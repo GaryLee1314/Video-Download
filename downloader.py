@@ -72,6 +72,7 @@ def get_active_proxy() -> str | None:
 
     candidates = [
         ("127.0.0.1", 3067, "http"),
+        ("127.0.0.1", 18080, "http"),
         ("127.0.0.1", 7890, "http"),
         ("127.0.0.1", 7897, "http"),
         ("127.0.0.1", 10808, "socks5"),
@@ -92,6 +93,92 @@ def get_cookie_opts() -> dict:
     else:
         logger.info("[Cookies] cookies.txt 不存在，跳过 cookies 配置")
         return {}
+
+
+def youtube_cobalt_fallback(url: str) -> dict:
+    """
+    可选的 YouTube 自建 Cobalt 兜底方案。
+    仅当环境变量 COBALT_API_URL 已配置自建实例地址时触发（支持逗号分隔多个地址及可选 COBALT_API_KEY），未配置则直接跳过。
+    """
+    raw_urls = os.getenv("COBALT_API_URL", "").strip()
+    if not raw_urls:
+        return {"success": False}
+
+    instances = [u.strip().rstrip("/") for u in raw_urls.split(",") if u.strip()]
+    if not instances:
+        return {"success": False}
+
+    result = {
+        "success": False,
+        "title": "YouTube Video",
+        "thumbnail": "/static/icon-192.png",
+        "platform": "youtube",
+        "formats": []
+    }
+
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    api_key = os.getenv("COBALT_API_KEY", "").strip()
+    if api_key:
+        headers["Authorization"] = f"Api-Key {api_key}"
+
+    qualities = ["1080", "720", "480", "360"]
+    for api_base in instances:
+        try:
+            for quality in qualities:
+                payload = {
+                    "url": url,
+                    "videoQuality": quality,
+                    "youtubeVideoCodec": "h264",
+                    "downloadMode": "auto",
+                    "filenameStyle": "basic",
+                }
+                resp = requests.post(f"{api_base}/", json=payload, headers=headers, timeout=15)
+                if resp.status_code != 200:
+                    logger.warning(f"[Cobalt] 自建实例返回 {resp.status_code}: {resp.text[:200]}")
+                    break
+
+                data = resp.json()
+                status = data.get("status")
+                if status in ("tunnel", "redirect"):
+                    download_url = data.get("url", "")
+                    filename = data.get("filename", "")
+                    if filename and not result["formats"]:
+                        result["title"] = filename.rsplit(".", 1)[0] if "." in filename else filename
+                    if download_url:
+                        result["formats"].append({
+                            "resolution": f"{quality}p",
+                            "url": download_url,
+                            "ext": "mp4",
+                            "has_audio": True,
+                            "has_video": True,
+                            "cobalt": True,
+                        })
+                elif status == "picker":
+                    for item in data.get("picker", []):
+                        item_url = item.get("url", "")
+                        if item_url:
+                            result["formats"].append({
+                                "resolution": f"{quality}p",
+                                "url": item_url,
+                                "ext": "mp4",
+                                "has_audio": True,
+                                "has_video": True,
+                                "cobalt": True,
+                            })
+                    break
+                elif status == "error":
+                    break
+
+            if result["formats"]:
+                result["success"] = True
+                return result
+        except Exception as e:
+            logger.warning(f"[Cobalt] 请求自建实例失败 ({api_base}): {e}")
+
+    return {"success": False}
 
 
 def parse_instagram_node_fallback(url: str, platform: str) -> dict:
@@ -231,16 +318,17 @@ def extract_video_info(url: str, platform: str) -> dict:
         tikwm_headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
         }
-        # 采用 GET 请求，并在遇到 API 频率限制（code == -1）时短暂等待重试
-        for attempt in range(3):
+        # 采用 GET 请求，遇到 API 限流（code == -1）时等待 6 秒最多重试 4 次，失败降级走 yt-dlp
+        for attempt in range(4):
             try:
                 resp = requests.get(api_url, params={'url': url, 'hd': 1}, headers=tikwm_headers, timeout=15)
                 if resp.status_code != 200 or not resp.text.strip():
                     logger.warning(f"Tikwm 返回异常状态 {resp.status_code}，降级走 yt-dlp 提取")
                     break
                 data = resp.json()
-                if data.get('code') == -1 and attempt < 2:
-                    time.sleep(3)
+                if data.get('code') == -1 and attempt < 3:
+                    logger.warning(f"Tikwm 触发频率限制 (code=-1)，等待 6 秒后第 {attempt + 2} 次重试...")
+                    time.sleep(6)
                     continue
                 if data.get('code') == 0:
                     vid_data = data.get('data', {})
@@ -275,8 +363,8 @@ def extract_video_info(url: str, platform: str) -> dict:
                 break
             except Exception as e:
                 logger.warning(f"Tikwm 第 {attempt + 1} 次解析失败: {e}")
-                if attempt < 2:
-                    time.sleep(2)
+                if attempt < 3:
+                    time.sleep(3)
 
     # Instagram 专用 100% 免登录零凭证嗅探方案：直接跳过 yt-dlp 的无效重试与登录墙死等
     if platform == 'instagram':
@@ -313,20 +401,24 @@ def extract_video_info(url: str, platform: str) -> dict:
 
 
     try:
-        # 尝试标准 yt-dlp 解析；针对 YouTube 偶发拦截支持等待 5 秒后自动重试一次
-        max_attempts = 2 if platform == 'youtube' else 1
+        # YouTube 客户端轮换策略：默认（web/自动）失败后，依次切换 android 与 ios 客户端重试
+        client_rotation = [None, ['android'], ['ios']] if platform == 'youtube' else [None]
         info_dict = None
         last_err = None
-        for attempt in range(max_attempts):
+        for idx, player_clients in enumerate(client_rotation):
+            attempt_opts = dict(ydl_opts)
+            if player_clients:
+                attempt_opts['extractor_args'] = {'youtube': {'player_client': player_clients}}
             try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                with yt_dlp.YoutubeDL(attempt_opts) as ydl:
                     info_dict = ydl.extract_info(url, download=False)
                 break
             except Exception as extract_err:
                 last_err = extract_err
-                if attempt + 1 < max_attempts:
-                    logger.warning(f"[{platform}] 第 {attempt + 1} 次解析受阻，等待 5 秒后自动重试...")
-                    time.sleep(5)
+                if idx + 1 < len(client_rotation):
+                    next_client = client_rotation[idx + 1]
+                    logger.warning(f"[{platform}] 客户端 {player_clients or ['default']} 解析失败，切换至 {next_client} 重试...")
+                    time.sleep(2)
         if info_dict is None and last_err is not None:
             raise last_err
 
@@ -453,6 +545,11 @@ def extract_video_info(url: str, platform: str) -> dict:
         logger.error(f"Error extracting video info via yt-dlp for {url}: {e}")
 
         if platform == 'youtube':
+            # 若配置了自建 Cobalt 实例（COBALT_API_URL），则尝试兜底；未配置则直接跳过
+            cobalt_res = youtube_cobalt_fallback(url)
+            if cobalt_res.get('success'):
+                return cobalt_res
+
             err_msg = strip_ansi(str(e))
             if 'not a bot' in err_msg.lower() or 'sign in' in err_msg.lower():
                 friendly_msg = "YouTube 对当前网络/代理出口触发了人机验证，请在代理客户端切换节点后重试；其他平台（TikTok、Instagram、X、Facebook）不受影响。"
