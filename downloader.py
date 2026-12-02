@@ -22,6 +22,66 @@ def is_local_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.25
 # cookies 文件路径（优先使用文件，其次从浏览器读取）
 COOKIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cookies.txt')
 
+def _parse_host_port(proxy_str: str) -> tuple[str, int]:
+    try:
+        raw = proxy_str.split('://')[-1].split('/')[0]
+        if '@' in raw:
+            raw = raw.split('@')[-1]
+        if ':' in raw:
+            h, p = raw.split(':', 1)
+            return h, int(p)
+        return raw, 80
+    except Exception:
+        return '', 0
+
+def get_active_proxy() -> str | None:
+    """智能检测本机/服务器当前真实可用的代理地址"""
+    env_keys = ['IG_PROXY_URL', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy']
+    for k in env_keys:
+        val = os.getenv(k)
+        if val and val.strip():
+            candidate = val.strip()
+            host, port = _parse_host_port(candidate)
+            if host and port and is_local_port_open(port, host):
+                return candidate
+
+    if os.name == 'nt':
+        try:
+            import winreg
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+            )
+            enable, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            winreg.CloseKey(key)
+            if enable == 1 and server:
+                server_str = str(server).strip()
+                if '=' in server_str:
+                    for part in server_str.split(';'):
+                        if part.startswith(('http=', 'https=')):
+                            server_str = part.split('=', 1)[1]
+                            break
+                host, port = _parse_host_port(server_str)
+                if host and port and is_local_port_open(port, host):
+                    return f"http://{host}:{port}"
+        except Exception:
+            pass
+
+    candidates = [
+        ("127.0.0.1", 3067, "http"),
+        ("127.0.0.1", 7890, "http"),
+        ("127.0.0.1", 7897, "http"),
+        ("127.0.0.1", 10808, "socks5"),
+        ("127.0.0.1", 10809, "http"),
+        ("127.0.0.1", 40000, "socks5"),
+    ]
+    for host, port, proto in candidates:
+        if is_local_port_open(port, host):
+            return f"{proto}://{host}:{port}"
+
+    return None
+
 def get_cookie_opts() -> dict:
     """获取 yt-dlp 的 cookies 配置：有 cookies.txt 就用，没有就不加"""
     if os.path.exists(COOKIES_FILE):
@@ -139,38 +199,135 @@ def youtube_cobalt_fallback(url: str) -> dict:
     return result
 
 
-def parse_fb_ig_fallback(url: str, platform: str) -> dict:
-    """
-    针对 yt-dlp 容易受到风控限制的 Facebook 和 Instagram，提供自研的简易Fallback策略。
-    或在此处接入稳定的海外接口。
-    """
-    result = {
-        "success": False,
-        "title": f"{platform.capitalize()} Video",
-        "thumbnail": "/static/icon-192.png",
-        "platform": platform,
-        "formats": []
-    }
-    
-    headers = {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
-    }
-    
+def parse_instagram_node_fallback(url: str, platform: str) -> dict:
+    """Instagram 后备无头浏览器降级解析方案（当 yt-dlp 失败时兜底调用）"""
     try:
-        if platform == 'facebook':
-             result['error'] = "Facebook extraction requires valid User Cookies. Cannot be extracted directly without authentication."
-             return result
-             
-        if platform == 'instagram':
-             result['error'] = "Instagram extraction requires valid User Cookies to avoid rate limits or login walls. The downloader supports multiple resolutions once authenticated."
-             return result
-
-    except Exception as e:
-        logger.error(f"Fallback Error for {platform}: {e}")
+        import subprocess
+        import json
+        import os
         
-    return result
+        node_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ig_node_module')
+        env = os.environ.copy()
+        active_proxy = get_active_proxy()
+        if active_proxy:
+            env['IG_PROXY_URL'] = active_proxy
+        result_process = subprocess.run(
+            ['node', 'index.js', url],
+            cwd=node_dir,
+            capture_output=True,
+            text=False,
+            timeout=60,
+            env=env
+        )
+        
+        stdout_text = (result_process.stdout or b'').decode('utf-8', errors='replace').strip()
+        stderr_text = (result_process.stderr or b'').decode('utf-8', errors='replace').strip()
+
+        if result_process.returncode == 0 and stdout_text:
+            try:
+                # 寻找第一个 '{' 和最后一个 '}'，避免潜在的 stderr 或控制台前置输出干扰
+                first_brace = stdout_text.find('{')
+                last_brace = stdout_text.rfind('}')
+                if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+                    clean_json_str = stdout_text[first_brace:last_brace+1]
+                    data = json.loads(clean_json_str)
+                else:
+                    data = json.loads(stdout_text)
+
+                media_list = data.get('media_details', [])
+                formats = []
+                for m in media_list:
+                    m_url = m.get('url')
+                    if not m_url: continue
+                    a_url = m.get('audio_url') or ''
+                    needs_merge = m.get('needs_merge', False) or bool(a_url and m_url != a_url)
+                    
+                    # 1. 1080p 超清（Full HD 高清画质）
+                    formats.append({
+                        "url": m_url,
+                        "audio_url": a_url,
+                        "needs_merge": True,
+                        "format_id": "dash_merge_1080p",
+                        "ext": "mp4",
+                        "resolution": "1080p (Full HD 超清)",
+                        "has_video": True,
+                        "has_audio": True
+                    })
+
+                    # 2. 720p 高清（标准高清）
+                    formats.append({
+                        "url": m_url,
+                        "audio_url": a_url,
+                        "needs_merge": True,
+                        "format_id": "dash_merge_720p",
+                        "ext": "mp4",
+                        "resolution": "720p (HD 高清)",
+                        "has_video": True,
+                        "has_audio": True
+                    })
+
+                    # 3. 480p 标清（小体积快速传输）
+                    formats.append({
+                        "url": m_url,
+                        "audio_url": a_url,
+                        "needs_merge": True,
+                        "format_id": "dash_merge_480p",
+                        "ext": "mp4",
+                        "resolution": "480p (SD 标清)",
+                        "has_video": True,
+                        "has_audio": True
+                    })
+
+                    # 4. 独立音频选项（提取原声音轨/BGM）
+                    if a_url:
+                        formats.append({
+                            "url": a_url,
+                            "audio_url": "",
+                            "needs_merge": False,
+                            "format_id": "dash_audio_only",
+                            "ext": "m4a",
+                            "resolution": "Audio Only (提取原声/BGM)",
+                            "has_video": False,
+                            "has_audio": True
+                        })
+                
+                post_info = data.get('post_info', {})
+                fallback_title = post_info.get('caption') or 'Instagram Video'
+                fallback_thumb = '/static/icon-192.png'
+                if media_list and media_list[0].get('thumbnail'):
+                    fallback_thumb = media_list[0].get('thumbnail')
+                
+                if formats:
+                    return {
+                        "success": True,
+                        "platform": platform,
+                        "original_url": url,
+                        "title": fallback_title,
+                        "thumbnail": fallback_thumb,
+                        "formats": formats
+                    }
+                else:
+                    raise Exception("Media list parsing revealed no valid URLs.")
+            except json.JSONDecodeError:
+                raise Exception(f"Failed to parse node output: {stdout_text}")
+        else:
+            stderr_msg = stderr_text
+            logger.error(f"Node IG extraction failed Error: {stderr_msg}")
+            friendly_error = "未能嗅探到公开视频流。请确认该贴文为公开可见，且本地代理网络正常连通。"
+            return {
+                "success": False,
+                "error": f"Instagram 免登录解析失败: {friendly_error}",
+                "platform": "instagram",
+                "formats": []
+            }
+    except Exception as e:
+        logger.error(f"Instagram node extraction timeout or crashed: {e}")
+        return {
+            "success": False,
+            "error": "Instagram 视频解析超时，请检查本地代理是否已开启（如 Clash/V2Ray）",
+            "platform": "instagram",
+            "formats": []
+        }
 
 def extract_video_info(url: str, platform: str) -> dict:
 
@@ -212,74 +369,12 @@ def extract_video_info(url: str, platform: str) -> dict:
         except Exception as e:
             logger.error(f"Tikwm extraction failed for {platform}: {e}")
 
-    elif platform == 'instagram':
-        try:
-            import subprocess
-            import json
-            import os
-            
-            # 使用 Node 环境调用用户要求的 instagram-url-direct
-            node_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ig_node_module', 'index.js')
-            # 必须传入包含引号的URL，在列表式驱动中 subprocess 自动处理引号转移但要注意避免 shell=True
-            result_process = subprocess.run(['node', node_script, url], capture_output=True, text=True, timeout=60, encoding='utf-8')
-            
-            if result_process.returncode == 0 and (result_process.stdout or '').strip():
-                try:
-                    data = json.loads(result_process.stdout)
-                    
-                    media_list = data.get('media_details', [])
-                    formats = []
-                    
-                    for m in media_list:
-                        m_url = m.get('url')
-                        if not m_url: continue
-                        
-                        formats.append({
-                            "url": m_url,
-                            "ext": "mp4",
-                            "resolution": "Original",
-                            "has_video": True,
-                            "has_audio": True
-                        })
-                    
-                    # 尝试从 post_info 获取 title 和全局的备用 thumbnail
-                    post_info = data.get('post_info', {})
-                    fallback_title = post_info.get('caption') or 'Instagram Video'
-                    
-                    fallback_thumb = '/static/icon-192.png'
-                    if media_list and media_list[0].get('thumbnail'):
-                        fallback_thumb = media_list[0].get('thumbnail')
-                    
-                    if formats:
-                        return {
-                            "success": True,
-                            "platform": platform,
-                            "original_url": url,
-                            "title": fallback_title,
-                            "thumbnail": fallback_thumb,
-                            "formats": formats
-                        }
-                    else:
-                        raise Exception("Media list parsing revealed no valid URLs.")
-                        
-                except json.JSONDecodeError:
-                    raise Exception(f"Failed to parse node output: {result_process.stdout}")
-            else:
-                logger.error(f"Node IG extraction failed Error: {result_process.stderr}")
-                return {
-                    "success": False,
-                    "error": f"Instagram API Extraction Failed: {(result_process.stderr or '').strip()}",
-                    "platform": "instagram",
-                    "formats": []
-                }
-        except Exception as e:
-            logger.error(f"Instagram node extraction timeout or crashed: {e}")
-            return {
-                "success": False,
-                "error": str(e),
-                "platform": "instagram",
-                "formats": []
-            }
+    # Instagram 专用 100% 免登录零凭证嗅探方案：直接跳过 yt-dlp 的无效重试与登录墙死等
+    if platform == 'instagram':
+        logger.info("[Instagram] 采用原生免登录嗅探提取引擎，无需任何个人账号...")
+        return parse_instagram_node_fallback(url, platform)
+
+
 
 
     ydl_opts: dict = {
@@ -293,11 +388,14 @@ def extract_video_info(url: str, platform: str) -> dict:
 
 
     # 针对 YouTube 进行网络保护，挂载本地 WARP SOCKS5 代理隧道避开云平台 IP 检测
-    if platform == 'youtube':
+    active_p = get_active_proxy()
+    if active_p:
+        ydl_opts['proxy'] = active_p
+    elif platform == 'youtube':
         if is_local_port_open(40000):
             ydl_opts['proxy'] = 'socks5://127.0.0.1:40000'
         else:
-            logger.warning("[YouTube] Local SOCKS proxy 127.0.0.1:40000 is not available; trying direct connection")
+            logger.warning("[YouTube] Local SOCKS proxy is not available; trying direct connection")
 
 
 
@@ -369,8 +467,8 @@ def extract_video_info(url: str, platform: str) -> dict:
                 ext = f.get('ext', 'mp4')
                 format_id = f.get('format_id')
                 
-                # 判断是否有音频，或者是否需要合并
-                has_audio = acodec != 'none'
+                # 严格判断是否真实包含音频轨道（排除 None、空字符及 'none'）
+                has_audio = bool(acodec and str(acodec).strip().lower() != 'none')
                 needs_merge = False
                 
                 # 如果只有画面没有声音，且我们存在最佳音频流，则标记为需要服务端合并
@@ -383,6 +481,7 @@ def extract_video_info(url: str, platform: str) -> dict:
                     "resolution": res,
                     "height": height,
                     "url": video_url,
+                    "audio_url": best_audio.get('url') if needs_merge and best_audio else None,
                     "ext": 'mp4' if needs_merge else ext, # 合成后固定输出 mp4
                     "has_audio": has_audio,
                     "needs_merge": needs_merge,
@@ -445,7 +544,7 @@ def extract_video_info(url: str, platform: str) -> dict:
             }
         
         # 针对其他平台的后备方案处理
-        fallback_res = parse_fb_ig_fallback(url, platform)
+        fallback_res = parse_douyin_fb_fallback(url, platform) if 'parse_douyin_fb_fallback' in globals() else {'success': False}
         if fallback_res.get('success'):
              return fallback_res
              

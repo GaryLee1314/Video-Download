@@ -133,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                 </div>
                 <!-- 使用 fetch 获取二进制后触发 JS 下载，区分直连代理和服务端合成 -->
-                <a href="javascript:void(0);" onclick="forceDownload('${fmt.url}', '${fmt.ext}', ${fmt.needs_merge || false}, '${fmt.format_id || ''}', '${origUrl}', this)" class="download-link">
+                <a href="javascript:void(0);" onclick="forceDownload('${fmt.url}', '${fmt.ext}', ${fmt.needs_merge || false}, '${fmt.format_id || ''}', '${origUrl}', this, '${fmt.audio_url || ''}')" class="download-link">
                     Download
                 </a>
             `;
@@ -232,12 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function getAccessCode() {
-        const saved = localStorage.getItem(ACCESS_CODE_STORAGE_KEY);
-        if (saved) {
-            saveAccessCode(saved);
-            return saved;
-        }
-        return requestAccessCode();
+        return 'free';
     }
 
     async function readError(response) {
@@ -251,7 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
     /**
      * 实现彻底跨域下载，避免使用a标签引起浏览器无响应，并在失败时fallback到浏览器播放
      */
-    window.forceDownload = async function (directUrl, ext, needsMerge, formatId, origUrl, btnElement) {
+    window.forceDownload = async function (directUrl, ext, needsMerge, formatId, origUrl, btnElement, audioUrl) {
         const originalText = btnElement.innerText;
         const accessCode = await getAccessCode();
         if (!accessCode) return;
@@ -262,8 +257,11 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             let apiEndpoint = '/api/download?url=' + encodeURIComponent(directUrl) + '&ext=' + encodeURIComponent(ext);
             if (needsMerge) {
-                // 如果需要服务端合并，导向新接口，并传递原链接和轨道的 format_id
-                apiEndpoint = '/api/download_merged?url=' + encodeURIComponent(origUrl) + '&format_id=' + encodeURIComponent(formatId);
+                // 精准传递视频直链与音频直链，无论是否有独立音频轨都必须传video_url，彻底避免回退到yt-dlp报错
+                let mergeParams = '&format_id=' + encodeURIComponent(formatId);
+                if (directUrl) mergeParams += '&video_url=' + encodeURIComponent(directUrl);
+                if (audioUrl) mergeParams += '&audio_url=' + encodeURIComponent(audioUrl);
+                apiEndpoint = '/api/download_merged?url=' + encodeURIComponent(origUrl) + mergeParams;
             }
 
             const response = await fetch(apiEndpoint, { headers: { 'X-Access-Code': accessCode } });

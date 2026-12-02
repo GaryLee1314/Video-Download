@@ -1,4 +1,13 @@
+' 静默无窗口启动脚本
+Dim WshShell, fso, projectDir
 Set WshShell = CreateObject("WScript.Shell")
-' 以隐藏窗口(0)模式运行 BAT 脚本，做到彻底干掉黑框
-WshShell.Run chr(34) & "D:\WorFlow\AntiGravity\Video Download\launch.bat" & Chr(34), 0
+Set fso = CreateObject("Scripting.FileSystemObject")
+
+' 获取当前脚本所在目录
+projectDir = fso.GetParentFolderName(WScript.ScriptFullName)
+
+' 调用桌面快捷方式对应的 pythonw.exe 运行 launcher.py
+WshShell.Run Chr(34) & projectDir & "\.venv\Scripts\pythonw.exe" & Chr(34) & " " & Chr(34) & projectDir & "\launcher.py" & Chr(34), 0, False
+
 Set WshShell = Nothing
+Set fso = Nothing

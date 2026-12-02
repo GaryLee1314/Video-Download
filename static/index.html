@@ -707,7 +707,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         ${audioBadge}
                     </div>
                 </div>
-                <a href="javascript:void(0);" onclick="forceDownload('${fmt.url}', '${fmt.ext}', ${fmt.needs_merge || false}, '${fmt.format_id || ''}', '${origUrl}', this)" class="download-link">
+                <a href="javascript:void(0);" onclick="forceDownload('${fmt.url}', '${fmt.ext}', ${fmt.needs_merge || false}, '${fmt.format_id || ''}', '${origUrl}', this, '${fmt.audio_url || ''}')" class="download-link">
                     Download
                 </a>
             `;
@@ -818,7 +818,7 @@ document.addEventListener('DOMContentLoaded', () => {
     /**
      * 实现彻底跨域下载
      */
-    window.forceDownload = async function (directUrl, ext, needsMerge, formatId, origUrl, btnElement) {
+    window.forceDownload = async function (directUrl, ext, needsMerge, formatId, origUrl, btnElement, audioUrl) {
         const originalText = btnElement.innerText;
         const accessCode = await getAccessCode();
         if (!accessCode) return;
@@ -829,7 +829,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             let apiEndpoint = '/api/download?url=' + encodeURIComponent(directUrl) + '&ext=' + encodeURIComponent(ext);
             if (needsMerge) {
-                apiEndpoint = '/api/download_merged?url=' + encodeURIComponent(origUrl) + '&format_id=' + encodeURIComponent(formatId);
+                apiEndpoint = '/api/download_merged?url=' + encodeURIComponent(origUrl) + '&format_id=' + encodeURIComponent(formatId) + (audioUrl && directUrl ? '&video_url=' + encodeURIComponent(directUrl) + '&audio_url=' + encodeURIComponent(audioUrl) : '');
             }
 
             const response = await fetch(apiEndpoint, { headers: { 'X-Access-Code': accessCode } });
